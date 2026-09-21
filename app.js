@@ -1,0 +1,226 @@
+'use strict';
+(() => {
+  const { workouts, exercises } = GymData;
+  const loaded = GymStorage.load();
+  let state = loaded.data, storageBlocked = Boolean(loaded.error), storageWarning = loaded.error;
+  let route = '', summary = '', toastTimer;
+  const app = document.getElementById('app');
+  const escape = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmt = value => Number(value).toLocaleString('ca-ES', { maximumFractionDigits: 2 });
+  const date = value => new Date(value).toLocaleDateString('ca-ES', { day:'numeric', month:'long', year:'numeric' });
+  const sorted = () => [...state.sessions].sort((a,b) => Date.parse(b.date)-Date.parse(a.date));
+  const history = id => sorted().flatMap(s => s.exercises.filter(e => e.id === id).map(e => ({ ...e, date:s.date, sessionId:s.id })));
+  const totalSets = session => session.exercises.reduce((n,e) => n+e.sets.length,0);
+  const icon = kind => `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">${({home:'<path d="m3 10 9-7 9 7v10H3Z M9 20v-7h6v7"/>',history:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',progress:'<path d="M4 4v16h16M7 15l5-5 3 2 5-7"/>',settings:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="white"/><circle cx="15" cy="17" r="3" fill="white"/>'})[kind]}</svg>`;
+  function toast(message) { const el = document.getElementById('toast'); el.textContent = message; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.textContent = '',4500); }
+  function persist(next = state, restore = false) {
+    if (storageBlocked && !restore) { toast('Recupera una còpia des de Configuració abans de desar.'); return false; }
+    try { GymStorage.save(next); state = next; storageBlocked = false; storageWarning = null; return true; }
+    catch (error) { toast('No s’han pogut desar les dades. Exporta una còpia i comprova l’espai disponible.'); return false; }
+  }
+  function confirmAction(title, description, label = 'Confirmar') {
+    const dialog = document.getElementById('confirm-dialog');
+    document.getElementById('dialog-title').textContent = title;
+    document.getElementById('dialog-description').textContent = description;
+    document.getElementById('dialog-confirm').textContent = label;
+    return new Promise(resolve => {
+      const finish = result => { dialog.close(); dialog.oncancel = null; resolve(result); };
+      document.getElementById('dialog-cancel').onclick = () => finish(false);
+      document.getElementById('dialog-confirm').onclick = () => finish(true);
+      dialog.oncancel = event => { event.preventDefault(); finish(false); };
+      dialog.showModal();
+    });
+  }
+  function recommendation(id) {
+    const sessions = history(id), targets = exercises[id].targets;
+    if (!sessions.length) return '→ Registra una sessió per rebre una recomanació.';
+    const sets = sessions[0].sets;
+    const below = entry => entry.sets.some((s,i) => s.reps < targets[i].min);
+    if (below(sessions[0])) return sessions.length > 1 && below(sessions[1]) ? '↓ Revisa el pes: dues sessions per sota del rang. Considera reduir-lo.' : '→ Mantén el pes: intenta arribar al mínim de repeticions.';
+    if (sets.every((s,i) => s.reps >= targets[i].max && s.rir >= targets[i].rir)) return '↑ Pots pujar pes la pròxima sessió.';
+    const weights = [...new Set(sets.map(s => s.weight))];
+    const weight = weights.length === 1 ? `${fmt(weights[0])} kg` : 'el pes de cada sèrie';
+    if (sets.some((s,i) => s.rir < targets[i].rir)) return `→ Mantén ${weight} i respecta el RIR objectiu abans d’augmentar les repeticions.`;
+    return `→ Mantén ${weight} i intenta fer més repeticions.`;
+  }
+  function previous(id, compact = false) {
+    const last = history(id)[0], known = exercises[id].previous;
+    if (last) return `<strong>Última sessió${compact ? '' : ` · ${escape(date(last.date))}`}</strong>${last.sets.map((s,i) => `<span>S${i+1}: ${fmt(s.weight)} kg × ${s.reps}${compact ? '' : ` reps · RIR ${s.rir}`}</span>`).join(compact ? ' · ' : '<br>')}`;
+    return known ? `<strong>Referència inicial</strong>${fmt(known[0])} kg × ${known[1]} reps` : '<strong>Un nou punt de partida</strong>Encara no hi ha cap sessió registrada.';
+  }
+  function heading(title, subtitle, back = 'home') { return `<a class="back" href="#${back}">← Tornar</a><div class="intro"><div><h1>${title}</h1><p>${subtitle}</p></div></div>`; }
+  function empty(title, description) { return `<div class="panel empty"><div class="empty-icon">↗</div><h2>${title}</h2><p>${description}</p><a class="primary" href="#home">Anar a les rutines</a></div>`; }
+  function home() {
+    const all = sorted(), now = new Date(), monday = new Date(now.getFullYear(),now.getMonth(),now.getDate()-((now.getDay()+6)%7));
+    const week = all.filter(s => Date.parse(s.date) >= monday.getTime() && Date.parse(s.date) <= now.getTime()).length;
+    return `<div class="intro"><div><p class="eyebrow">UN PETIT PAS, CADA DIA</p><h1>El teu moment de força.</h1><p>Entrena al teu ritme. Fes visible el teu progrés.</p></div><span class="date-pill">${escape(now.toLocaleDateString('ca-ES',{day:'numeric',month:'long'}))}</span></div>
+      ${summary ? `<div class="panel summary" role="status"><h2>Entrenament completat ✓</h2><p>${escape(summary)}</p></div>` : ''}
+      ${state.draft ? `<div class="panel resume"><div><strong>Tens un entrenament en curs</strong><p>${escape(workouts.find(w => w.id === state.draft.workoutId).name)} · Continua on ho vas deixar.</p></div><a class="primary" href="#workout/${state.draft.workoutId}">Reprendre →</a></div>` : ''}
+      <div class="hero"><p class="eyebrow">LA CONSTÀNCIA SUMA</p><h2>Avui, una mica més lluny.</h2><p>No cal fer-ho perfecte. Només cal continuar.</p></div>
+      <div class="stats"><div class="stat"><strong>${all.length}</strong><span>Entrenaments totals</span></div><div class="stat"><strong>${week}<span> / setmana</span></strong><span>Aquesta setmana</span></div><div class="stat"><strong>${new Set(all.flatMap(s => s.exercises.map(e => e.id))).size}</strong><span>Exercicis registrats</span></div></div>
+      <div class="section-heading"><h2>Tria el teu entrenament</h2><span>4 dies · La teva rutina</span></div><div class="workout-grid">${workouts.map(w => {
+        const count = w.exercises.reduce((n,id) => n+exercises[id].targets.length,0);
+        return `<a class="workout-card" href="#workout/${w.id}"><div class="card-top"><span class="day-icon ${w.color}">${w.icon}</span><span class="tag">${w.tag}</span></div><h3>${w.name}</h3><p>${w.subtitle}</p><div class="card-footer"><span>${w.exercises.length} exercicis · ${count} sèries</span><span class="arrow">↗</span></div></a>`;
+      }).join('')}</div><p class="footnote">Fet per al teu dia a dia. Les dades es desen en aquest dispositiu.</p>`;
+  }
+  function field(id, index, key, value, label) {
+    const step = key === 'weight' ? '0.01' : '1', max = key === 'weight' ? 10000 : 1000;
+    const attrs = `data-exercise="${id}" data-index="${index}" data-key="${key}"`;
+    return `<div class="field"><label for="${id}-${index}-${key}">${label}</label><div class="stepper"><button type="button" data-action="step" ${attrs} data-direction="-1" aria-label="Reduir ${label.toLowerCase()}, sèrie ${index+1}">−</button><input id="${id}-${index}-${key}" type="number" inputmode="${key === 'weight' ? 'decimal' : 'numeric'}" min="0" max="${max}" step="${step}" required ${attrs} value="${escape(value)}" aria-label="${escape(exercises[id].name)}, sèrie ${index+1}, ${key === 'reps' ? 'Repeticions' : label}" placeholder="—"><button type="button" data-action="step" ${attrs} data-direction="1" aria-label="Augmentar ${label.toLowerCase()}, sèrie ${index+1}">+</button></div></div>`;
+  }
+  function rirPicker(id, index, value, target) {
+    return `<div class="rir-picker" role="group" aria-label="RIR real, sèrie ${index+1}. Objectiu: ${target}"><span class="rir-label">RIR</span>${[0,1,2,3,4].map(rir => {
+      const selected = value !== '' && Math.min(4,Number(value)) === rir;
+      return `<label class="rir-option ${target === rir ? 'is-target' : ''}"><input type="radio" name="rir-${id}-${index}" value="${rir}" data-exercise="${id}" data-index="${index}" data-key="rir" required ${selected ? 'checked' : ''} aria-label="RIR ${rir === 4 ? '4 o més' : rir}${target === rir ? ', objectiu' : ''}"><span>${rir === 4 ? '4+' : rir}</span></label>`;
+    }).join('')}</div>`;
+  }
+  function setValid(row) {
+    return [...row.querySelectorAll('input')].every(input => input.checkValidity());
+  }
+  function completedCount() {
+    return Object.values(state.draft?.values || {}).flat().filter(set => set.completed).length;
+  }
+  function updateSet(row, set) {
+    row.classList.toggle('is-completed', Boolean(set.completed));
+    const button = row.querySelector('[data-action="complete-set"]');
+    button.setAttribute('aria-pressed', String(Boolean(set.completed)));
+    button.setAttribute('aria-label', `${set.completed ? 'Desmarcar' : 'Completar'} sèrie ${Number(button.dataset.index)+1}`);
+    const counter = document.getElementById('completed-count');
+    if (counter) counter.textContent = completedCount();
+  }
+  function setRow(id, index, target) {
+    const set = state.draft.values[id][index];
+    return `<div class="set ${set.completed ? 'is-completed' : ''}"><div class="set-heading"><div><strong>S${index+1}</strong><span class="target" aria-label="Objectiu: ${target.min}–${target.max} repeticions, RIR ${target.rir}"> · ${target.min}–${target.max} reps · RIR ${target.rir}</span></div><button type="button" class="set-complete" data-action="complete-set" data-exercise="${id}" data-index="${index}" aria-pressed="${Boolean(set.completed)}" aria-label="${set.completed ? 'Desmarcar' : 'Completar'} sèrie ${index+1}"><span aria-hidden="true">✓</span></button></div><div class="set-fields">${field(id,index,'weight',set.weight,'Pes · kg')}${field(id,index,'reps',set.reps,'Reps')}</div>${rirPicker(id,index,set.rir,target.rir)}</div>`;
+  }
+  function workoutPage(id) {
+    const w = workouts.find(w => w.id === id);
+    if (!w || !state.draft || state.draft.workoutId !== id) return empty('Rutina no disponible','Torna a l’inici per seleccionar una rutina.');
+    const count = w.exercises.reduce((n,id) => n+exercises[id].targets.length,0);
+    return `<div class="workout-form">${heading(w.name,w.subtitle)}<div class="workout-top"><p>RIR: repeticions que encara podries fer.<br><span class="target-key">●</span> Objectiu · Tria el RIR per completar la sèrie.</p><button class="secondary" data-action="discard">Descartar</button></div><form id="workout-form">${w.exercises.map((id,i) => {
+      const e = exercises[id];
+      return `<article class="exercise-card ${e.optional ? 'optional' : ''}"><header><span class="exercise-index">${String(i+1).padStart(2,'0')}</span><h2><a href="#exercise/${id}">${e.name} ↗</a></h2>${e.optional ? '<span class="pending">Pendent de substituir</span>' : ''}</header>${e.note ? `<p class="exercise-note">${e.note}</p>` : ''}${e.optional ? '<p>No cal completar-lo per desar l’entrenament.</p>' : `<div class="previous">${previous(id,true)}</div>${e.targets.map((target,index) => setRow(id,index,target)).join('')}<p class="recommendation">${escape(recommendation(id))}</p>`}</article>`;
+    }).join('')}<p class="workout-end">Completa les sèries actives. Els exercicis pendents són opcionals.</p></form><div class="workout-bar" role="region" aria-label="Entrenament en curs"><strong>${w.name}</strong><span class="workout-counter" role="status" aria-live="polite"><span id="completed-count">${completedCount()}</span>/${count} sèries</span><button class="primary" type="submit" form="workout-form" aria-label="Finalitzar entrenament">Finalitzar <span aria-hidden="true">✓</span></button></div></div>`;
+  }
+  function historyPage() { return heading('Historial','Cada sessió és un pas endavant.') + (state.sessions.length ? `<div class="panel">${sorted().map(s => `<a class="list-row" href="#session/${s.id}"><div><strong>${workouts.find(w => w.id === s.workoutId).name}</strong><small>${escape(date(s.date))} · ${new Date(s.date).toLocaleTimeString('ca-ES',{hour:'2-digit',minute:'2-digit'})} · ${totalSets(s)} sèries</small></div><span class="arrow">↗</span></a>`).join('')}</div>` : empty('La teva història comença aquí','Quan acabis un entrenament, el trobaràs en aquest espai.')); }
+  function sessionPage(id) {
+    const session = state.sessions.find(s => s.id === id);
+    if (!session) return heading('Sessió no trobada','Potser s’ha eliminat.','history');
+    return heading(workouts.find(w => w.id === session.workoutId).name,`${escape(date(session.date))} · ${new Date(session.date).toLocaleTimeString('ca-ES',{hour:'2-digit',minute:'2-digit'})}`,'history') + session.exercises.map(e => `<div class="panel"><h3><a href="#exercise/${e.id}">${exercises[e.id].name} ↗</a></h3><div class="history-sets">${e.sets.map((s,i) => `<span>S${i+1} · ${fmt(s.weight)} kg × ${s.reps} reps · RIR ${s.rir}<br><small>Objectiu: ${exercises[e.id].targets[i].min}–${exercises[e.id].targets[i].max} reps · RIR ${exercises[e.id].targets[i].rir}</small></span>`).join('')}</div></div>`).join('') + `<button class="danger" data-action="delete" data-id="${session.id}">Eliminar entrenament</button>`;
+  }
+  function progressPage() { return heading('Progrés','Petites millores. Resultats que es veuen.') + '<input class="search" id="exercise-search" type="search" placeholder="Cerca un exercici…" aria-label="Cerca un exercici"><div class="panel" id="exercise-list">' + Object.values(exercises).filter(e => !e.optional).map(e => `<a class="list-row" data-name="${escape(e.name.toLocaleLowerCase('ca'))}" href="#exercise/${e.id}"><div><strong>${e.name}</strong><small>${history(e.id).length} sessions registrades</small></div><span class="arrow">↗</span></a>`).join('') + '<p id="no-results" class="muted" hidden>Cap exercici coincideix amb la cerca.</p></div>'; }
+  function chart(entries, key, label) {
+    const values = entries.map(e => Math.max(...e.sets.map(s => s[key]))), max = Math.max(1,...values);
+    const x = i => values.length === 1 ? 180 : 40+i/(values.length-1)*280, y = v => 135-v/max*105;
+    return `<div class="panel chart-panel"><h3>${label}</h3><div class="chart-label"><i></i> Màxim de cada sessió</div><svg class="chart" viewBox="0 0 350 178" role="img" aria-label="${label}: ${values.map(fmt).join(', ')}"><path d="M40 25V135H325" stroke="#e1e5dd" fill="none"/><path d="M40 82H325M40 30H325" stroke="#edf0e8" fill="none"/><text x="3" y="34">${fmt(max)}</text><text x="20" y="138">0</text><polyline points="${values.map((v,i) => `${x(i)},${y(v)}`).join(' ')}" fill="none" stroke="#708b48" stroke-width="2.5"/>${values.map((v,i) => `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="#708b48"><title>${escape(date(entries[i].date))}: ${fmt(v)}</title></circle>`).join('')}<text x="40" y="163">${escape(new Date(entries[0].date).toLocaleDateString('ca-ES',{day:'numeric',month:'short'}))}</text>${entries.length > 1 ? `<text x="325" y="163" text-anchor="end">${escape(new Date(entries.at(-1).date).toLocaleDateString('ca-ES',{day:'numeric',month:'short'}))}</text>` : ''}</svg></div>`;
+  }
+  function exercisePage(id) {
+    const e = exercises[id]; if (!e) return heading('Exercici no trobat','','progress');
+    const entries = history(id), graphEntries = entries.slice(0,12).reverse();
+    return heading(e.name,'El teu recorregut, sèrie a sèrie.',state.draft ? `workout/${state.draft.workoutId}` : 'progress') + `<div class="panel"><div class="previous">${previous(id)}</div><p class="recommendation">${escape(recommendation(id))}</p></div>` + (entries.length ? `<div class="stats"><div class="stat"><strong>${fmt(Math.max(...entries.flatMap(e => e.sets.map(s => s.weight))))}</strong><span>Rècord de pes · kg</span></div><div class="stat"><strong>${Math.max(...entries.flatMap(e => e.sets.map(s => s.reps)))}</strong><span>Màxim de repeticions</span></div><div class="stat"><strong>${entries.length}</strong><span>Sessions</span></div></div><div class="chart-grid">${chart(graphEntries,'weight','Evolució del pes · kg')}${chart(graphEntries,'reps','Evolució de les repeticions')}</div><p class="footnote">Gràfics de les últimes 12 sessions. Consulta cada sèrie per comparar pes i repeticions.</p><h2>Sessions anteriors</h2><div class="panel">${entries.map(entry => `<a class="list-row" href="#session/${entry.sessionId}"><div><strong>${escape(date(entry.date))}</strong><small>${entry.sets.map((s,i) => `S${i+1}: ${fmt(s.weight)} kg × ${s.reps} · RIR ${s.rir}`).join('<br>')}</small></div><span>↗</span></a>`).join('')}</div>` : empty('Encara no hi ha dades','Completa un entrenament per començar a veure la teva evolució.'));
+  }
+  function settingsPage() { return heading('Configuració / Dades','Les teves dades, sempre a les teves mans.') + `<div class="panel"><h2>Al teu ritme</h2><p>Tria quant augmenta o disminueix el pes amb els botons + i −. També pots escriure qualsevol pes decimal.</p><div class="setting"><label for="weight-step">Increment de pes</label><select id="weight-step">${[.25,.5,1,1.25,2.5,5].map(n => `<option value="${n}" ${state.settings.weightStep === n ? 'selected' : ''}>${fmt(n)} kg</option>`).join('')}</select></div></div><div class="panel"><h2>Còpia de seguretat</h2><p>Els entrenaments es desen només en aquest navegador. Exporta una còpia periòdicament i abans de canviar de mòbil o esborrar les dades del navegador.</p><div class="button-row"><button class="primary" data-action="export">Exportar dades ↓</button><button class="secondary" data-action="import">Importar dades ↑</button></div><input id="import-file" type="file" accept="application/json,.json" hidden><p style="margin-top:18px;margin-bottom:0">${state.sessions.length} entrenaments desats · Inclou configuració i entrenament en curs.</p></div><div class="panel"><h2>Sempre a mà</h2><p>Afegeix aquesta pàgina a la pantalla d’inici des del menú del navegador. Després de la primera visita en línia, l’aplicació es prepara per funcionar sense connexió.</p><p>Les dades no se sincronitzen entre dispositius. Per traslladar-les, exporta i importa la còpia JSON.</p></div>`; }
+  function render(next) {
+    route = next;
+    const [page,id] = next.split('/');
+    const content = ({home,history:historyPage,progress:progressPage,settings:settingsPage})[page];
+    app.innerHTML = (storageWarning ? `<div class="notice" role="alert">${escape(storageWarning)} <a href="#settings">Obrir Configuració →</a></div>` : '') + (content ? content() : page === 'workout' ? workoutPage(id) : page === 'session' ? sessionPage(id) : page === 'exercise' ? exercisePage(id) : home());
+    const logging = Boolean(document.getElementById('workout-form'));
+    document.body.classList.toggle('is-logging', logging);
+    document.getElementById('navigation').hidden = logging;
+    const active = page === 'session' ? 'history' : page === 'exercise' ? 'progress' : page === 'workout' ? 'home' : page;
+    document.getElementById('navigation').innerHTML = [['home','Entrenar'],['history','Historial'],['progress','Progrés'],['settings','Configuració']].map(([key,label]) => `<a href="#${key}" class="${key === active ? 'active' : ''}" ${key === active ? 'aria-current="page"' : ''}>${icon(key)}${label}</a>`).join('');
+    document.title = `${page === 'workout' ? workouts.find(w => w.id === id)?.name || 'Entrenar' : ({home:'Entrena al teu ritme',history:'Historial',progress:'Progrés',settings:'Configuració',exercise:'Progrés de l’exercici',session:'Entrenament'})[page] || 'Inici'} · Gym Tracker`;
+    window.scrollTo(0,0);
+  }
+  async function navigate(next, initial = false) {
+    if (next === route && !initial) return;
+    if (route.startsWith('workout/') && state.draft && !next.startsWith('exercise/')) {
+      if (!await confirmAction('Deixar l’entrenament en pausa?','L’entrenament encara no s’ha finalitzat. El podràs reprendre des de l’inici.','Deixar en pausa')) { window.history.replaceState(null,'',`#${route}`); return; }
+    }
+    if (next.startsWith('workout/')) {
+      const id = next.split('/')[1], w = workouts.find(w => w.id === id);
+      if (w && state.draft?.workoutId !== id) {
+        if (state.draft && !await confirmAction('Començar un altre entrenament?','Se substituirà l’esborrany en curs. Els entrenaments finalitzats es conservaran.','Començar')) { window.history.replaceState(null,'',`#${route || 'home'}`); return; }
+        const draft = { workoutId:id, started:new Date().toISOString(), values:{} };
+        for (const eid of w.exercises.filter(eid => !exercises[eid].optional)) {
+          const last = history(eid)[0];
+          draft.values[eid] = exercises[eid].targets.map((t,i) => ({weight:String(last?.sets[i]?.weight ?? exercises[eid].previous?.[0] ?? ''),reps:String(last?.sets[i]?.reps ?? ''),rir:'',completed:false}));
+        }
+        if (!persist({...state,draft})) { window.history.replaceState(null,'',`#${route || 'home'}`); if (!route) render('home'); return; }
+      }
+    }
+    window.history.replaceState(null,'',`#${next}`); render(next);
+  }
+  app.addEventListener('input', event => {
+    const input = event.target;
+    if (input.id === 'exercise-search') {
+      const query = input.value.toLocaleLowerCase('ca').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+      let count = 0;
+      document.querySelectorAll('#exercise-list .list-row').forEach(row => { row.hidden = !row.dataset.name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').includes(query); row.style.display = row.hidden ? 'none' : ''; if (!row.hidden) count++; });
+      document.getElementById('no-results').hidden = count > 0; return;
+    }
+    if (input.matches('input[data-key]') && state.draft) {
+      const set = state.draft.values[input.dataset.exercise][Number(input.dataset.index)];
+      set[input.dataset.key] = input.value;
+      set.completed = setValid(input.closest('.set'));
+      updateSet(input.closest('.set'),set);
+      persist();
+    }
+  });
+  app.addEventListener('submit', event => {
+    if (event.target.id !== 'workout-form') return;
+    event.preventDefault();
+    if (!state.draft || !event.target.reportValidity()) return;
+    const w = workouts.find(w => w.id === state.draft.workoutId);
+    const session = { id:globalThis.crypto?.randomUUID?.() || `s-${Date.now()}-${Math.random().toString(36).slice(2)}`, workoutId:w.id, date:new Date().toISOString(), exercises:w.exercises.filter(id => !exercises[id].optional).map(id => ({id,sets:state.draft.values[id].map(set => ({weight:Number(set.weight),reps:Number(set.reps),rir:Number(set.rir)}))})) };
+    if (persist({...state,sessions:[...state.sessions,session],draft:null})) { summary = `${w.name} · ${session.exercises.length} exercicis · ${totalSets(session)} sèries. Bona feina!`; location.hash = 'home'; }
+  });
+  app.addEventListener('click', async event => {
+    const button = event.target.closest('[data-action]'); if (!button) return;
+    const action = button.dataset.action;
+    if (action === 'step') {
+      const {exercise,index,key,direction} = button.dataset;
+      const input = app.querySelector(`input[data-exercise="${exercise}"][data-index="${index}"][data-key="${key}"]`);
+      const step = key === 'weight' ? state.settings.weightStep : 1;
+      input.value = String(Math.min(Number(input.max),Math.max(0,Math.round(((Number(input.value)||0)+step*Number(direction))*100)/100)));
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    } else if (action === 'complete-set') {
+      const row = button.closest('.set'), set = state.draft.values[button.dataset.exercise][Number(button.dataset.index)];
+      if (!set.completed && !setValid(row)) {
+        row.querySelector('input:invalid')?.reportValidity();
+        toast('Introdueix el pes, les repeticions i el RIR abans de completar la sèrie.');
+        return;
+      }
+      set.completed = !set.completed;
+      updateSet(row,set);
+      persist();
+    } else if (action === 'discard') {
+      if (await confirmAction('Descartar l’entrenament?','S’eliminaran les sèries d’aquest entrenament en curs.','Descartar') && persist({...state,draft:null})) location.hash = 'home';
+    } else if (action === 'delete') {
+      if (await confirmAction('Eliminar aquest entrenament?','S’eliminarà de l’historial i del progrés dels exercicis. Aquesta acció no es pot desfer.','Eliminar') && persist({...state,sessions:state.sessions.filter(s => s.id !== button.dataset.id)})) { summary = ''; location.hash = 'history'; toast('Entrenament eliminat.'); }
+    } else if (action === 'export') {
+      if (storageBlocked) { toast('Les dades desades no es poden llegir; no s’exportarà una còpia buida.'); return; }
+      const blob = new Blob([JSON.stringify(state,null,2)],{type:'application/json'}), url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = `gym-tracker-${new Date().toISOString().slice(0,10)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url),1000); toast('Còpia de seguretat exportada.');
+    } else if (action === 'import') document.getElementById('import-file').click();
+  });
+  app.addEventListener('change', async event => {
+    if (event.target.id === 'weight-step') { if (!persist({...state,settings:{weightStep:Number(event.target.value)}})) event.target.value = state.settings.weightStep; }
+    if (event.target.id === 'import-file') {
+      const file = event.target.files[0]; event.target.value = ''; if (!file) return;
+      try {
+        if (file.size > 20*1024*1024) throw new Error('La còpia supera el límit de 20 MB.');
+        const imported = GymStorage.validate(JSON.parse(await file.text()));
+        if (await confirmAction('Restaurar la còpia de seguretat?',`La còpia conté ${imported.sessions.length} entrenaments. Se substituiran totes les dades i l’entrenament en curs d’aquest navegador.`,'Restaurar')) {
+          if (persist(imported,true)) { summary = ''; render('settings'); toast('Dades restaurades correctament.'); }
+        }
+      } catch (error) { toast(`No s’ha importat la còpia. ${error instanceof SyntaxError ? 'El fitxer no és un JSON vàlid.' : error.message}`); }
+    }
+  });
+  let navigating = false;
+  window.addEventListener('hashchange', async () => { if (navigating) { window.history.replaceState(null,'',`#${route}`); return; } navigating = true; try { await navigate(location.hash.slice(1) || 'home'); } finally { navigating = false; } });
+  window.addEventListener('beforeunload', event => { if (state.draft) { event.preventDefault(); event.returnValue = ''; } });
+  window.addEventListener('storage', event => { if (event.key === 'gym-tracker-v1' || event.key === null) { storageBlocked = true; storageWarning = 'Les dades han canviat en una altra pestanya. Recarrega aquesta pàgina abans de continuar per evitar sobreescriure-les.'; toast(storageWarning); } });
+  navigate(location.hash.slice(1) || 'home',true);
+  if ('serviceWorker' in navigator && ['http:','https:'].includes(location.protocol)) navigator.serviceWorker.register('./sw.js').catch(() => toast('El mode sense connexió no està disponible en aquest navegador.'));
+})();

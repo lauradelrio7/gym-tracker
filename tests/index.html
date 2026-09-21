@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="ca"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Proves Gym Tracker</title><link rel="stylesheet" href="../styles.css">
+<script>
+// Isolated in-memory storage: these tests never touch personal workout history.
+const testMemory = new Map();
+Object.defineProperty(window, 'localStorage', { value: {getItem:key => testMemory.get(key) ?? null,setItem:(key,value) => testMemory.set(key,String(value)),removeItem:key => testMemory.delete(key)} });
+</script>
+<script src="../data.js" defer></script><script src="../storage.js" defer></script><script src="../app.js" defer></script><script src="./tests.js" defer></script></head>
+<body><pre id="results">RUNNING</pre><div class="shell"><main id="app"></main><nav id="navigation"></nav></div><div id="toast"></div><dialog id="confirm-dialog"><h2 id="dialog-title"></h2><p id="dialog-description"></p><button id="dialog-cancel">Cancel·lar</button><button id="dialog-confirm">Confirmar</button></dialog></body></html>
