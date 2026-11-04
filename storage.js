@@ -12,7 +12,7 @@ window.GymStorage = (() => {
       if (!workout || typeof session.id !== 'string' || !/^[\w-]{1,100}$/.test(session.id) || ids.has(session.id) || typeof session.date !== 'string' || !Number.isFinite(Date.parse(session.date)) || !Array.isArray(session.exercises)) throw new Error('Entrenament no vàlid.');
       ids.add(session.id);
       const required = workout.exercises.filter(id => !GymData.exercises[id].optional);
-      if (session.exercises.length !== required.length || new Set(session.exercises.map(e => e.id)).size !== required.length) throw new Error('Exercicis incomplets.');
+      if (!session.exercises.length || session.exercises.length > required.length || new Set(session.exercises.map(e => e.id)).size !== session.exercises.length) throw new Error('Exercicis no vàlids.');
       for (const entry of session.exercises) {
         if (!required.includes(entry.id) || !Array.isArray(entry.sets) || entry.sets.length !== GymData.exercises[entry.id].targets.length) throw new Error('Sèries no vàlides.');
         for (const set of entry.sets) {

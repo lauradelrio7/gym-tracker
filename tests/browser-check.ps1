@@ -103,6 +103,13 @@ try {
     }
     $measurements | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 (Join-Path $outputDirectory 'layout-results.json')
     $measurements | Format-Table workout,width,firstCardHeight,barHeight,horizontalOverflow,finalContentVisible,smallestTouchWidth,smallestTouchHeight
+    Invoke-JavaScript 'document.querySelector("[data-action=discard]").click(); document.getElementById("dialog-confirm").click(); true' | Out-Null
+    Wait-ForJavaScript 'Boolean(document.querySelector(".workout-card"))'
+    Invoke-Cdp 'Page.navigate' @{ url = ([Uri](Join-Path $projectRoot 'tests/index.html')).AbsoluteUri } | Out-Null
+    Wait-ForJavaScript 'Boolean(document.getElementById("results")) && /ALL .* TESTS PASSED|FAIL /.test(document.getElementById("results").textContent)'
+    $testResults = Invoke-JavaScript 'document.getElementById("results").textContent'
+    Write-Output $testResults
+    if ($testResults -match 'FAIL ') { throw 'Functional browser tests failed.' }
 } finally {
     $socket.Dispose()
     if (-not $browserProcess.HasExited) { Stop-Process -Id $browserProcess.Id -ErrorAction SilentlyContinue }

@@ -1,4 +1,4 @@
-const CACHE = 'gym-tracker-v2';
+const CACHE = 'gym-tracker-v3';
 const FILES = ['./', './index.html', './styles.css', './data.js', './storage.js', './app.js', './icon.svg', './manifest.webmanifest'];
 self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES))); });
 self.addEventListener('activate', event => { event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('gym-tracker-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())); });

@@ -10,6 +10,8 @@
   const date = value => new Date(value).toLocaleDateString('ca-ES', { day:'numeric', month:'long', year:'numeric' });
   const sorted = () => [...state.sessions].sort((a,b) => Date.parse(b.date)-Date.parse(a.date));
   const history = id => sorted().flatMap(s => s.exercises.filter(e => e.id === id).map(e => ({ ...e, date:s.date, sessionId:s.id })));
+  const exerciseCount = session => `${session.exercises.length} de ${workouts.find(w => w.id === session.workoutId).exercises.filter(id => !exercises[id].optional).length} exercicis`;
+  const blankExercise = sets => sets.every(set => ['weight','reps','rir'].every(key => set[key] === ''));
   const totalSets = session => session.exercises.reduce((n,e) => n+e.sets.length,0);
   const icon = kind => `<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">${({home:'<path d="m3 10 9-7 9 7v10H3Z M9 20v-7h6v7"/>',history:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',progress:'<path d="M4 4v16h16M7 15l5-5 3 2 5-7"/>',settings:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="white"/><circle cx="15" cy="17" r="3" fill="white"/>'})[kind]}</svg>`;
   function toast(message) { const el = document.getElementById('toast'); el.textContent = message; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.textContent = '',4500); }
@@ -54,7 +56,7 @@
     const all = sorted(), now = new Date(), monday = new Date(now.getFullYear(),now.getMonth(),now.getDate()-((now.getDay()+6)%7));
     const week = all.filter(s => Date.parse(s.date) >= monday.getTime() && Date.parse(s.date) <= now.getTime()).length;
     return `<div class="intro"><div><p class="eyebrow">UN PETIT PAS, CADA DIA</p><h1>El teu moment de força.</h1><p>Entrena al teu ritme. Fes visible el teu progrés.</p></div><span class="date-pill">${escape(now.toLocaleDateString('ca-ES',{day:'numeric',month:'long'}))}</span></div>
-      ${summary ? `<div class="panel summary" role="status"><h2>Entrenament completat ✓</h2><p>${escape(summary)}</p></div>` : ''}
+      ${summary ? `<div class="panel summary" role="status"><h2>Entrenament registrat ✓</h2><p>${escape(summary)}</p></div>` : ''}
       ${state.draft ? `<div class="panel resume"><div><strong>Tens un entrenament en curs</strong><p>${escape(workouts.find(w => w.id === state.draft.workoutId).name)} · Continua on ho vas deixar.</p></div><a class="primary" href="#workout/${state.draft.workoutId}">Reprendre →</a></div>` : ''}
       <div class="hero"><p class="eyebrow">LA CONSTÀNCIA SUMA</p><h2>Avui, una mica més lluny.</h2><p>No cal fer-ho perfecte. Només cal continuar.</p></div>
       <div class="stats"><div class="stat"><strong>${all.length}</strong><span>Entrenaments totals</span></div><div class="stat"><strong>${week}<span> / setmana</span></strong><span>Aquesta setmana</span></div><div class="stat"><strong>${new Set(all.flatMap(s => s.exercises.map(e => e.id))).size}</strong><span>Exercicis registrats</span></div></div>
@@ -96,16 +98,16 @@
     const w = workouts.find(w => w.id === id);
     if (!w || !state.draft || state.draft.workoutId !== id) return empty('Rutina no disponible','Torna a l’inici per seleccionar una rutina.');
     const count = w.exercises.reduce((n,id) => n+exercises[id].targets.length,0);
-    return `<div class="workout-form">${heading(w.name,w.subtitle)}<div class="workout-top"><p>RIR: repeticions que encara podries fer.<br><span class="target-key">●</span> Objectiu · Tria el RIR per completar la sèrie.</p><button class="secondary" data-action="discard">Descartar</button></div><form id="workout-form">${w.exercises.map((id,i) => {
+    return `<div class="workout-form">${heading(w.name,w.subtitle)}<div class="workout-top"><p>RIR: repeticions que encara podries fer.<br><span class="target-key">●</span> Objectiu · Tria el RIR per completar la sèrie.</p><button class="secondary" data-action="discard">Descartar</button></div><form id="workout-form" novalidate>${w.exercises.map((id,i) => {
       const e = exercises[id];
-      return `<article class="exercise-card ${e.optional ? 'optional' : ''}"><header><span class="exercise-index">${String(i+1).padStart(2,'0')}</span><h2><a href="#exercise/${id}">${e.name} ↗</a></h2>${e.optional ? '<span class="pending">Pendent de substituir</span>' : ''}</header>${e.note ? `<p class="exercise-note">${e.note}</p>` : ''}${e.optional ? '<p>No cal completar-lo per desar l’entrenament.</p>' : `<div class="previous">${previous(id,true)}</div>${e.targets.map((target,index) => setRow(id,index,target)).join('')}<p class="recommendation">${escape(recommendation(id))}</p>`}</article>`;
-    }).join('')}<p class="workout-end">Completa les sèries actives. Els exercicis pendents són opcionals.</p></form><div class="workout-bar" role="region" aria-label="Entrenament en curs"><strong>${w.name}</strong><span class="workout-counter" role="status" aria-live="polite"><span id="completed-count">${completedCount()}</span>/${count} sèries</span><button class="primary" type="submit" form="workout-form" aria-label="Finalitzar entrenament">Finalitzar <span aria-hidden="true">✓</span></button></div></div>`;
+      return `<article data-exercise-card="${id}" class="exercise-card ${e.optional ? 'optional' : ''}"><header><span class="exercise-index">${String(i+1).padStart(2,'0')}</span><h2><a href="#exercise/${id}">${e.name} ↗</a></h2>${e.optional ? '<span class="pending">Pendent de substituir</span>' : ''}</header>${e.note ? `<p class="exercise-note">${e.note}</p>` : ''}${e.optional ? '<p>No cal completar-lo per desar l’entrenament.</p>' : `<button type="button" class="secondary" data-action="skip-exercise" data-exercise="${id}">Avui no el faig</button><div class="previous">${previous(id,true)}</div>${e.targets.map((target,index) => setRow(id,index,target)).join('')}<p class="recommendation">${escape(recommendation(id))}</p>`}</article>`;
+    }).join('')}<p class="workout-end">Pots deixar en blanc els exercicis que avui no facis. Si en comences un, completa totes les seves sèries o prem «Avui no el faig».</p></form><div class="workout-bar" role="region" aria-label="Entrenament en curs"><strong>${w.name}</strong><span class="workout-counter" role="status" aria-live="polite"><span id="completed-count">${completedCount()}</span>/${count} sèries</span><button class="primary" type="submit" form="workout-form" aria-label="Finalitzar entrenament">Finalitzar <span aria-hidden="true">✓</span></button></div></div>`;
   }
-  function historyPage() { return heading('Historial','Cada sessió és un pas endavant.') + (state.sessions.length ? `<div class="panel">${sorted().map(s => `<a class="list-row" href="#session/${s.id}"><div><strong>${workouts.find(w => w.id === s.workoutId).name}</strong><small>${escape(date(s.date))} · ${new Date(s.date).toLocaleTimeString('ca-ES',{hour:'2-digit',minute:'2-digit'})} · ${totalSets(s)} sèries</small></div><span class="arrow">↗</span></a>`).join('')}</div>` : empty('La teva història comença aquí','Quan acabis un entrenament, el trobaràs en aquest espai.')); }
+  function historyPage() { return heading('Historial','Cada sessió és un pas endavant.') + (state.sessions.length ? `<div class="panel">${sorted().map(s => `<a class="list-row" href="#session/${s.id}"><div><strong>${workouts.find(w => w.id === s.workoutId).name}</strong><small>${escape(date(s.date))} · ${new Date(s.date).toLocaleTimeString('ca-ES',{hour:'2-digit',minute:'2-digit'})} · ${exerciseCount(s)} · ${totalSets(s)} sèries</small></div><span class="arrow">↗</span></a>`).join('')}</div>` : empty('La teva història comença aquí','Quan acabis un entrenament, el trobaràs en aquest espai.')); }
   function sessionPage(id) {
     const session = state.sessions.find(s => s.id === id);
     if (!session) return heading('Sessió no trobada','Potser s’ha eliminat.','history');
-    return heading(workouts.find(w => w.id === session.workoutId).name,`${escape(date(session.date))} · ${new Date(session.date).toLocaleTimeString('ca-ES',{hour:'2-digit',minute:'2-digit'})}`,'history') + session.exercises.map(e => `<div class="panel"><h3><a href="#exercise/${e.id}">${exercises[e.id].name} ↗</a></h3><div class="history-sets">${e.sets.map((s,i) => `<span>S${i+1} · ${fmt(s.weight)} kg × ${s.reps} reps · RIR ${s.rir}<br><small>Objectiu: ${exercises[e.id].targets[i].min}–${exercises[e.id].targets[i].max} reps · RIR ${exercises[e.id].targets[i].rir}</small></span>`).join('')}</div></div>`).join('') + `<button class="danger" data-action="delete" data-id="${session.id}">Eliminar entrenament</button>`;
+    return heading(workouts.find(w => w.id === session.workoutId).name,`${escape(date(session.date))} · ${new Date(session.date).toLocaleTimeString('ca-ES',{hour:'2-digit',minute:'2-digit'})}`,'history') + `<p>${exerciseCount(session)}</p>` + workouts.find(w => w.id === session.workoutId).exercises.filter(eid => !exercises[eid].optional && !session.exercises.some(e => e.id === eid)).map(eid => `<div class="panel"><h3>${exercises[eid].name}</h3><p>No fet aquest dia</p></div>`).join('') + session.exercises.map(e => `<div class="panel"><h3><a href="#exercise/${e.id}">${exercises[e.id].name} ↗</a></h3><div class="history-sets">${e.sets.map((s,i) => `<span>S${i+1} · ${fmt(s.weight)} kg × ${s.reps} reps · RIR ${s.rir}<br><small>Objectiu: ${exercises[e.id].targets[i].min}–${exercises[e.id].targets[i].max} reps · RIR ${exercises[e.id].targets[i].rir}</small></span>`).join('')}</div></div>`).join('') + `<button class="danger" data-action="delete" data-id="${session.id}">Eliminar entrenament</button>`;
   }
   function progressPage() { return heading('Progrés','Petites millores. Resultats que es veuen.') + '<input class="search" id="exercise-search" type="search" placeholder="Cerca un exercici…" aria-label="Cerca un exercici"><div class="panel" id="exercise-list">' + Object.values(exercises).filter(e => !e.optional).map(e => `<a class="list-row" data-name="${escape(e.name.toLocaleLowerCase('ca'))}" href="#exercise/${e.id}"><div><strong>${e.name}</strong><small>${history(e.id).length} sessions registrades</small></div><span class="arrow">↗</span></a>`).join('') + '<p id="no-results" class="muted" hidden>Cap exercici coincideix amb la cerca.</p></div>'; }
   function chart(entries, key, label) {
@@ -143,8 +145,8 @@
         if (state.draft && !await confirmAction('Començar un altre entrenament?','Se substituirà l’esborrany en curs. Els entrenaments finalitzats es conservaran.','Començar')) { window.history.replaceState(null,'',`#${route || 'home'}`); return; }
         const draft = { workoutId:id, started:new Date().toISOString(), values:{} };
         for (const eid of w.exercises.filter(eid => !exercises[eid].optional)) {
-          const last = history(eid)[0];
-          draft.values[eid] = exercises[eid].targets.map((t,i) => ({weight:String(last?.sets[i]?.weight ?? exercises[eid].previous?.[0] ?? ''),reps:String(last?.sets[i]?.reps ?? ''),rir:'',completed:false}));
+
+          draft.values[eid] = exercises[eid].targets.map((t,i) => ({weight:'',reps:'',rir:'',completed:false}));
         }
         if (!persist({...state,draft})) { window.history.replaceState(null,'',`#${route || 'home'}`); if (!route) render('home'); return; }
       }
@@ -170,15 +172,31 @@
   app.addEventListener('submit', event => {
     if (event.target.id !== 'workout-form') return;
     event.preventDefault();
-    if (!state.draft || !event.target.reportValidity()) return;
+    if (!state.draft) return;
     const w = workouts.find(w => w.id === state.draft.workoutId);
-    const session = { id:globalThis.crypto?.randomUUID?.() || `s-${Date.now()}-${Math.random().toString(36).slice(2)}`, workoutId:w.id, date:new Date().toISOString(), exercises:w.exercises.filter(id => !exercises[id].optional).map(id => ({id,sets:state.draft.values[id].map(set => ({weight:Number(set.weight),reps:Number(set.reps),rir:Number(set.rir)}))})) };
-    if (persist({...state,sessions:[...state.sessions,session],draft:null})) { summary = `${w.name} · ${session.exercises.length} exercicis · ${totalSets(session)} sèries. Bona feina!`; location.hash = 'home'; }
+    const included = w.exercises.filter(id => !exercises[id].optional && !blankExercise(state.draft.values[id]));
+    if (!included.length) { toast('Completa almenys un exercici per registrar l’entrenament.'); return; }
+    for (const id of included) {
+      const invalid = [...event.target.querySelectorAll('input[data-exercise]')].find(input => input.dataset.exercise === id && !input.checkValidity());
+      if (invalid) { invalid.reportValidity(); toast('Completa totes les sèries de l’exercici o prem «Avui no el faig».'); return; }
+    }
+    const session = { id:globalThis.crypto?.randomUUID?.() || `s-${Date.now()}-${Math.random().toString(36).slice(2)}`, workoutId:w.id, date:new Date().toISOString(), exercises:included.map(id => ({id,sets:state.draft.values[id].map(set => ({weight:Number(set.weight),reps:Number(set.reps),rir:Number(set.rir)}))})) };
+    if (persist({...state,sessions:[...state.sessions,session],draft:null})) { summary = `${w.name} · ${exerciseCount(session)} · ${totalSets(session)} sèries. Bona feina!`; location.hash = 'home'; }
   });
   app.addEventListener('click', async event => {
     const button = event.target.closest('[data-action]'); if (!button) return;
     const action = button.dataset.action;
-    if (action === 'step') {
+    if (action === 'skip-exercise') {
+      const id = button.dataset.exercise;
+      const next = structuredClone(state);
+      next.draft.values[id] = exercises[id].targets.map(() => ({weight:'',reps:'',rir:'',completed:false}));
+      if (persist(next)) {
+        const card = button.closest('.exercise-card');
+        card.querySelectorAll('input').forEach(input => { if (input.type === 'radio') input.checked = false; else input.value = ''; });
+        card.querySelectorAll('.set').forEach((row,i) => updateSet(row,state.draft.values[id][i]));
+        toast('Exercici deixat en blanc. Pots tornar-lo a omplir si vols.');
+      }
+    } else if (action === 'step') {
       const {exercise,index,key,direction} = button.dataset;
       const input = app.querySelector(`input[data-exercise="${exercise}"][data-index="${index}"][data-key="${key}"]`);
       const step = key === 'weight' ? state.settings.weightStep : 1;
